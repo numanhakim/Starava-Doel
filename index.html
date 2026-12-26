@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101814">
+<meta name="description" content="RUNTRACK - aplikasi pelacak aktivitas lari dengan GPS.">
+<link rel="manifest" href="manifest.json">
+<title>RUNTRACK</title>
+<style>
+:root{color-scheme:dark;--bg:#101814;--panel:#202c24;--muted:#a3b3a7;--lime:#b8f34a;--line:#35433a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#fff;font:16px system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:560px;margin:auto;padding:20px 16px 40px}.top{display:flex;align-items:center;justify-content:space-between;margin:6px 0 22px}
+.brand{display:flex;gap:11px;align-items:center}.logo{background:var(--lime);color:#14200d;width:42px;height:42px;border-radius:13px;display:grid;place-items:center;font-size:23px;font-weight:900}
+h1{font-size:20px;letter-spacing:1px;margin:0}.tag{font-size:10px;color:var(--muted);letter-spacing:1.5px}
+.status{font-size:11px;border:1px solid var(--line);border-radius:30px;padding:7px 10px;color:var(--muted)}.status.live{color:var(--lime);border-color:var(--lime)}
+.timer{text-align:center;padding:20px 0}.eyebrow{font-size:11px;color:var(--muted);letter-spacing:1.5px}.clock{font-size:clamp(42px,12vw,64px);font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:1px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}.panel{background:var(--panel);border-radius:17px;padding:16px}.statlabel{color:var(--muted);font-size:11px;letter-spacing:1px}.stat{font-size:32px;font-weight:750;color:var(--lime);margin-top:5px;font-variant-numeric:tabular-nums}
+.mapbox{margin-top:12px;background:#18251f;border:1px solid var(--line);border-radius:17px;overflow:hidden}.maphead{padding:15px 16px 8px;display:flex;justify-content:space-between;align-items:center}.map{height:260px;width:100%;background:#1a2921}#map canvas{width:100%;height:100%}.mapnote{font-size:12px;color:var(--muted);padding:0 16px 14px}
+.buttons{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}button{border:0;border-radius:13px;padding:15px 10px;font-size:15px;font-weight:700;background:var(--lime);color:#14200d;cursor:pointer}button.secondary{background:#303d34;color:#fff}button:disabled{opacity:.38;cursor:not-allowed}
+.message{font-size:12px;color:var(--muted);line-height:1.5;margin:12px 2px}.history{margin-top:26px}.history h2{font-size:15px;margin:0 0 12px}.run{display:flex;justify-content:space-between;align-items:center;padding:13px 0;border-bottom:1px solid var(--line)}.run small{display:block;color:var(--muted);margin-top:4px}
+footer{text-align:center;color:var(--muted);font-size:11px;margin-top:30px}
+</style>
+</head>
+<body>
+<main>
+ <header class="top">
+  <div class="brand"><div class="logo">↗</div><div><h1>RUNTRACK</h1><div class="tag">RUN · TRACK · IMPROVE</div></div></div>
+  <div id="status" class="status">SIAP</div>
+ </header>
+ <section class="timer"><div class="eyebrow">DURASI LARI</div><div id="clock" class="clock">00:00:00</div></section>
+ <section class="stats">
+  <div class="panel"><div class="statlabel">JARAK (KM)</div><div id="distance" class="stat">0.00</div></div>
+  <div class="panel"><div class="statlabel">PACE (MIN/KM)</div><div id="pace" class="stat">--:--</div></div>
+  <div class="panel"><div class="statlabel">KECEPATAN (KM/J)</div><div id="speed" class="stat">0.0</div></div>
+  <div class="panel"><div class="statlabel">TITIK GPS</div><div id="points" class="stat">0</div></div>
+ </section>
+ <section class="mapbox">
+  <div class="maphead"><strong>RUTE LARI</strong><span id="gpsState" class="eyebrow">GPS BELUM AKTIF</span></div>
+  <div id="map" class="map"></div>
+  <div class="mapnote">Izinkan akses lokasi saat diminta. Rute direkam selama sesi berlangsung.</div>
+ </section>
+ <div class="buttons">
+  <button id="start">▶ Mulai Lari</button><button id="pause" class="secondary" disabled>Ⅱ Pause</button>
+  <button id="resume" class="secondary" disabled>▶ Lanjutkan</button><button id="finish" class="secondary" disabled>■ Selesai & Simpan</button>
+ </div>
+ <p id="message" class="message">Aktifkan GPS dan tekan “Mulai Lari”. Untuk hasil terbaik, gunakan di luar ruangan dan izinkan lokasi presisi. Layar harus tetap aktif selama pelacakan pada versi web ini.</p>
+ <section class="history"><h2>RIWAYAT AKTIVITAS</h2><div id="history"><div class="message">Belum ada aktivitas tersimpan di perangkat ini.</div></div></section>
+ <footer>RUNTRACK · Data aktivitas disimpan di perangkat ini.</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let watchId=null, active=false, paused=false, startedAt=0, elapsedBefore=0, timer=null, coords=[], distanceM=0, lastPoint=null, sessionStart=null;
+function fmtTime(s){s=Math.floor(s);return [Math.floor(s/3600),Math.floor(s%3600/60),s%60].map(x=>String(x).padStart(2,'0')).join(':')}
+function update(){
+ const elapsed=elapsedBefore+(active&&!paused?(Date.now()-startedAt)/1000:0);
+ $('clock').textContent=fmtTime(elapsed);
+ const km=distanceM/1000, pace=km>0?elapsed/km:0;
+ $('distance').textContent=km.toFixed(2);
+ $('pace').textContent=km>0?`${Math.floor(pace/60)}:${String(Math.floor(pace%60)).padStart(2,'0')}`:'--:--';
+ $('speed').textContent=elapsed>0?(km/(elapsed/3600)).toFixed(1):'0.0';
+ $('points').textContent=coords.length;
+}
+function haversine(a,b){const R=6371000,rad=x=>x*Math.PI/180,dLat=rad(b.lat-a.lat),dLon=rad(b.lon-a.lon),x=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
+function drawMap(){
+ const el=$('map'); el.innerHTML='';
+ if(!coords.length){el.innerHTML='<div style="height:100%;display:grid;place-items:center;color:#a3b3a7;font-size:13px">Peta rute akan muncul setelah GPS mendapat lokasi</div>';return}
+ const lats=coords.map(p=>p.lat),lons=coords.map(p=>p.lon),minLat=Math.min(...lats),maxLat=Math.max(...lats),minLon=Math.min(...lons),maxLon=Math.max(...lons);
+ const pad=24,w=el.clientWidth||320,h=260,dx=maxLon-minLon||0.0001,dy=maxLat-minLat||0.0001;
+ const pts=coords.map(p=>[pad+(p.lon-minLon)/dx*(w-2*pad),h-pad-(p.lat-minLat)/dy*(h-2*pad)]);
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox',`0 0 ${w} ${h}`);svg.setAttribute('width','100%');svg.setAttribute('height','100%');
+ for(let x=0;x<w;x+=40){let l=document.createElementNS(ns,'line');l.setAttribute('x1',x);l.setAttribute('x2',x);l.setAttribute('y1',0);l.setAttribute('y2',h);l.setAttribute('stroke','#2a3a30');svg.append(l)}
+ for(let y=0;y<h;y+=40){let l=document.createElementNS(ns,'line');l.setAttribute('x1',0);l.setAttribute('x2',w);l.setAttribute('y1',y);l.setAttribute('y2',y);l.setAttribute('stroke','#2a3a30');svg.append(l)}
+ if(pts.length>1){let path=document.createElementNS(ns,'polyline');path.setAttribute('points',pts.map(p=>p.join(',')).join(' '));path.setAttribute('fill','none');path.setAttribute('stroke','#b8f34a');path.setAttribute('stroke-width','5');path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path)}
+ pts.forEach((p,i)=>{if(i===0||i===pts.length-1){let c=document.createElementNS(ns,'circle');c.setAttribute('cx',p[0]);c.setAttribute('cy',p[1]);c.setAttribute('r','7');c.setAttribute('fill',i===0?'#fff':'#b8f34a');svg.append(c)}});
+ el.append(svg);
+}
+function onPosition(pos){
+ const p={lat:pos.coords.latitude,lon:pos.coords.longitude,accuracy:pos.coords.accuracy,time:pos.timestamp};
+ if(p.accuracy>50){$('message').textContent='Akurasi GPS masih lemah ('+Math.round(p.accuracy)+' m). Tunggu sinyal lebih baik.';return}
+ if(lastPoint){const d=haversine(lastPoint,p);if(d>=2&&d<100)distanceM+=d}
+ coords.push(p);lastPoint=p;update();drawMap();$('gpsState').textContent='GPS TERHUBUNG';$('message').textContent='Lokasi sedang direkam. Jangan tutup tab browser selama berlari.';
+}
+function gpsError(e){$('gpsState').textContent='GPS BERMASALAH';$('message').textContent='Tidak dapat membaca GPS: '+e.message+'. Periksa izin lokasi dan pengaturan GPS HP.'}
+function setButtons(){ $('start').disabled=active; $('pause').disabled=!active||paused; $('resume').disabled=!active||!paused; $('finish').disabled=!active; }
+$('start').onclick=()=>{
+ if(!navigator.geolocation){$('message').textContent='Browser ini tidak mendukung GPS.';return}
+ if(!window.isSecureContext){$('message').textContent='GPS memerlukan HTTPS. Buka aplikasi melalui alamat HTTPS setelah di-hosting.';return}
+ active=true;paused=false;startedAt=Date.now();elapsedBefore=0;distanceM=0;coords=[];lastPoint=null;sessionStart=new Date().toISOString();
+ $('status').textContent='MEREKAM';$('status').classList.add('live');setButtons();update();drawMap();
+ watchId=navigator.geolocation.watchPosition(onPosition,gpsError,{enableHighAccuracy:true,maximumAge:1000,timeout:15000});
+ timer=setInterval(update,500);
+};
+$('pause').onclick=()=>{elapsedBefore+=(Date.now()-startedAt)/1000;paused=true;if(watchId!==null)navigator.geolocation.clearWatch(watchId);watchId=null;$('status').textContent='DIJEDA';$('status').classList.remove('live');setButtons();update()};
+$('resume').onclick=()=>{paused=false;startedAt=Date.now();watchId=navigator.geolocation.watchPosition(onPosition,gpsError,{enableHighAccuracy:true,maximumAge:1000,timeout:15000});$('status').textContent='MEREKAM';$('status').classList.add('live');setButtons()};
+$('finish').onclick=()=>{
+ if(watchId!==null)navigator.geolocation.clearWatch(watchId);clearInterval(timer);
+ const elapsed=elapsedBefore+(paused?0:(Date.now()-startedAt)/1000),km=distanceM/1000;
+ const item={date:new Date().toLocaleString('id-ID'),seconds:elapsed,km,pace:km>0?`${Math.floor(elapsed/km/60)}:${String(Math.floor(elapsed/km%60)).padStart(2,'0')}`:'--:--',coords};
+ const arr=JSON.parse(localStorage.getItem('runtrack-history')||'[]');arr.unshift(item);localStorage.setItem('runtrack-history',JSON.stringify(arr.slice(0,50)));
+ active=false;paused=false;elapsedBefore=elapsed;startedAt=0;$('status').textContent='SELESAI';$('status').classList.remove('live');setButtons();renderHistory();update();$('message').textContent='Aktivitas tersimpan di perangkat ini.';
+};
+function renderHistory(){
+ const arr=JSON.parse(localStorage.getItem('runtrack-history')||'[]');
+ $('history').innerHTML=arr.length?arr.map((r,i)=>`<div class="run"><div><strong>Lari #${arr.length-i}</strong><small>${r.date} · ${fmtTime(r.seconds)} · Pace ${r.pace}</small></div><strong>${r.km.toFixed(2)} km</strong></div>`).join(''):'<div class="message">Belum ada aktivitas tersimpan di perangkat ini.</div>';
+}
+renderHistory();drawMap();update();
+if('serviceWorker' in navigator && location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
+</script>
+</body></html>
